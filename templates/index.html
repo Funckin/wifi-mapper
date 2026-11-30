@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi Heatmap</title>
+<!-- jsDelivr because cdnjs no longer hosts heatmap.js -->
+<script src="https://cdn.jsdelivr.net/npm/heatmap.js@2.0.5/build/heatmap.min.js"></script>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1d2026;
+    --accent: #4fc3f7;
+    --text: #e7e9ec;
+    --muted: #8a919c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  h1 {
+    font-size: 20px;
+    font-weight: 600;
+    margin: 0 0 4px;
+  }
+  p.hint {
+    color: var(--muted);
+    margin: 0 0 20px;
+    font-size: 14px;
+    text-align: center;
+    max-width: 420px;
+  }
+  #container {
+    position: relative;
+    display: inline-block;
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--panel);
+    cursor: crosshair;
+    max-width: 100%;
+  }
+  #floorplan {
+    display: block;
+    max-width: min(90vw, 640px);
+    height: auto;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  #heatmap-layer {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  /* Tapped spot, not yet measured */
+  #marker {
+    position: absolute;
+    width: 14px; height: 14px;
+    background: var(--accent);
+    border: 2px solid white;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    display: none;
+    pointer-events: none;
+    box-shadow: 0 0 0 3px rgba(79, 195, 247, 0.35);
+  }
+  .visited-marker {
+    position: absolute;
+    width: 12px; height: 12px;
+    background: #ffb300;
+    border: 2px solid white;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    box-shadow: 0 0 0 2px rgba(255, 179, 0, 0.35);
+    z-index: 2;
+  }
+  #controls {
+    margin-top: 18px;
+    display: flex;
+    gap: 10px;
+  }
+  button {
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 600;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    background: var(--accent);
+    color: #0a0a0a;
+  }
+  button:disabled {
+    background: #3a3f47;
+    color: var(--muted);
+    cursor: not-allowed;
+  }
+  #room-input {
+    padding: 10px 12px;
+    font-size: 14px;
+    border: 1px solid #3a3f47;
+    border-radius: 6px;
+    background: var(--panel);
+    color: inherit;
+    width: 130px;
+  }
+  #reset-btn {
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid #3a3f47;
+  }
+  #status {
+    min-height: 20px;
+    margin-top: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  #analysis {
+    display: none;
+    margin-top: 24px;
+    width: 100%;
+    max-width: 640px;
+  }
+  #analysis h2 {
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 10px;
+  }
+  #analysis-summary {
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+    white-space: pre-wrap;
+    margin: 0 0 16px;
+  }
+  #analysis img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+    background: white;
+    margin-bottom: 16px;
+  }
+</style>
+</head>
+<body>
+  <h1>Apartment WiFi Heatmap</h1>
+  <p class="hint">Click a spot on the floor plan to mark where you're standing, then hit "Measure here" to take a reading from the Pi.</p>
+
+  <div id="container">
+    <img id="floorplan" src="{{ url_for('static', filename='floorplan.png') }}" alt="Floor plan">
+    <div id="heatmap-layer"></div>
+    <div id="marker"></div>
+  </div>
+
+  <div id="controls">
+    <input id="room-input" type="text" maxlength="50" placeholder="Room (optional)">
+    <button id="measure-btn" disabled>Measure here</button>
+    <button id="analyze-btn">Run analysis</button>
+    <button id="reset-btn">Clear all points</button>
+  </div>
+  <div id="status"></div>
+
+  <div id="analysis">
+    <h2>Analysis</h2>
+    <pre id="analysis-summary"></pre>
+    <img id="analysis-heatmap" alt="Interpolated signal strength heatmap">
+    <img id="analysis-histogram" alt="Histogram of measured signal strength">
+  </div>
+
+<script>
+const img = document.getElementById('floorplan');
+const container = document.getElementById('container');
+const marker = document.getElementById('marker');
+const measureBtn = document.getElementById('measure-btn');
+const resetBtn = document.getElementById('reset-btn');
+const analyzeBtn = document.getElementById('analyze-btn');
+const statusEl = document.getElementById('status');
+const roomInput = document.getElementById('room-input');
+
+let pendingClick = null; // { xFrac, yFrac } relative to the image
+
+// Kept separate from the click handling so measuring still works if the
+// heatmap.js CDN is unreachable.
+function createHeatmap() {
+  const layer = document.getElementById('heatmap-layer');
+  const instance = h337.create({
+    container: layer,
+    radius: 60,
+    maxOpacity: 0.7,
+    minOpacity: 0.05,
+    blur: 0.85,
+    gradient: { 0.0: '#2b6cb0', 0.5: '#38a169', 0.8: '#d69e2e', 1.0: '#e53e3e' }
+  });
+  // heatmap.js sets position:relative, which pushes the layer below the image
+  layer.style.position = 'absolute';
+  return instance;
+}
+
+let heatmapInstance = null;
+try {
+  heatmapInstance = createHeatmap();
+} catch (err) {
+  console.error('heatmap.js failed to load/initialize:', err);
+  statusEl.textContent = 'Heatmap library failed to load (check your internet connection) — clicking still works.';
+}
+
+container.addEventListener('click', (e) => {
+  const rect = img.getBoundingClientRect();
+  const xPx = e.clientX - rect.left;
+  const yPx = e.clientY - rect.top;
+  if (xPx < 0 || yPx < 0 || xPx > rect.width || yPx > rect.height) return;
+
+  pendingClick = { xFrac: xPx / rect.width, yFrac: yPx / rect.height };
+
+  marker.style.left = xPx + 'px';
+  marker.style.top = yPx + 'px';
+  marker.style.display = 'block';
+  measureBtn.disabled = false;
+  statusEl.textContent = 'Position marked — click "Measure here" to take a reading.';
+});
+
+measureBtn.addEventListener('click', async () => {
+  if (!pendingClick) return;
+  measureBtn.disabled = true;
+  statusEl.textContent = 'Measuring…';
+
+  try {
+    const res = await fetch('/api/measure', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        x: pendingClick.xFrac,
+        y: pendingClick.yFrac,
+        room: roomInput.value
+      })
+    });
+    const responseData = await res.json();
+
+    if (!res.ok) {
+      statusEl.textContent = 'Error: ' + responseData.error;
+      measureBtn.disabled = false;
+    } else {
+      statusEl.textContent = `Recorded ${responseData.rssi} dBm at that spot.`;
+      addPointToHeatmap(responseData);
+      addVisitedMarker(responseData.x, responseData.y, responseData.rssi, responseData.room);
+      marker.style.display = 'none';
+      pendingClick = null;
+      measureBtn.disabled = true;
+    }
+  } catch (err) {
+    statusEl.textContent = 'Request failed: ' + err;
+    measureBtn.disabled = false;
+  }
+});
+
+resetBtn.addEventListener('click', async () => {
+  if (!confirm('Delete all recorded points?')) return;
+
+  try {
+    const res = await fetch('/api/reset', { method: 'POST' });
+    if (!res.ok) throw new Error('server returned ' + res.status);
+  } catch (err) {
+    statusEl.textContent = 'Could not clear points: ' + err;
+    return;
+  }
+
+  points = [];
+  renderHeatmap();
+  document.querySelectorAll('.visited-marker').forEach(el => el.remove());
+  marker.style.display = 'none';
+  pendingClick = null;
+  measureBtn.disabled = true;
+  document.getElementById('analysis').style.display = 'none';
+  statusEl.textContent = 'All points cleared.';
+});
+
+analyzeBtn.addEventListener('click', async () => {
+  analyzeBtn.disabled = true;
+  statusEl.textContent = 'Running analysis… (can take a while on the Pi)';
+
+  try {
+    const res = await fetch('/api/analyze', { method: 'POST' });
+    const result = await res.json();
+
+    if (!res.ok) {
+      statusEl.textContent = 'Analysis failed: ' + result.error;
+      return;
+    }
+
+    document.getElementById('analysis-summary').textContent = result.summary;
+    document.getElementById('analysis-heatmap').src = result.heatmap;
+    document.getElementById('analysis-histogram').src = result.histogram;
+    const section = document.getElementById('analysis');
+    section.style.display = 'block';
+    section.scrollIntoView({ behavior: 'smooth' });
+    statusEl.textContent = 'Analysis done.';
+  } catch (err) {
+    statusEl.textContent = 'Request failed: ' + err;
+  } finally {
+    analyzeBtn.disabled = false;
+  }
+});
+
+function addVisitedMarker(xFrac, yFrac, rssi, room) {
+  const el = document.createElement('div');
+  el.className = 'visited-marker';
+  el.style.left = (xFrac * 100) + '%';
+  el.style.top = (yFrac * 100) + '%';
+  el.title = room ? `${room}: ${rssi} dBm` : `${rssi} dBm`;
+  container.appendChild(el);
+}
+
+// heatmap.js needs non-negative values, so clamp RSSI (-90 weak .. -30 strong
+// dBm) and shift it onto 0..60.
+const RSSI_WEAK = -90;
+const RSSI_STRONG = -30;
+const HEAT_MAX = RSSI_STRONG - RSSI_WEAK;
+
+function rssiToValue(rssi) {
+  const clamped = Math.max(RSSI_WEAK, Math.min(RSSI_STRONG, rssi));
+  return clamped - RSSI_WEAK;
+}
+
+let points = []; // {x, y} are 0-1 fractions of the image
+
+// heatmap.js works in pixels, so scale by the image's current size
+function renderHeatmap() {
+  if (!heatmapInstance) return;
+  const rect = img.getBoundingClientRect();
+  const heatData = points.map(p => ({
+    x: Math.round(p.x * rect.width),
+    y: Math.round(p.y * rect.height),
+    value: rssiToValue(p.rssi)
+  }));
+  heatmapInstance.setData({ max: HEAT_MAX, min: 0, data: heatData });
+}
+
+function addPointToHeatmap(point) {
+  points.push(point);
+  renderHeatmap();
+}
+
+async function loadExistingPoints() {
+  try {
+    const res = await fetch('/api/data');
+    points = await res.json();
+  } catch (err) {
+    statusEl.textContent = 'Could not load saved points: ' + err;
+    return;
+  }
+  points.forEach(p => addVisitedMarker(p.x, p.y, p.rssi, p.room));
+  renderHeatmap();
+}
+
+// The heatmap canvas is sized at creation, so rebuild it on resize
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!heatmapInstance) return;
+    document.getElementById('heatmap-layer').innerHTML = '';
+    heatmapInstance = createHeatmap();
+    renderHeatmap();
+  }, 150);
+});
+
+// Image size is needed before drawing
+if (img.complete) {
+  loadExistingPoints();
+} else {
+  img.addEventListener('load', loadExistingPoints);
+}
+</script>
+</body>
+</html>
