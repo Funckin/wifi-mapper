@@ -82,6 +82,21 @@
     box-shadow: 0 0 0 2px rgba(255, 179, 0, 0.35);
     z-index: 2;
   }
+  /* Color key for the live heatmap; same stops as the gradient in createHeatmap() */
+  #legend {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  #legend-bar {
+    width: 160px;
+    height: 10px;
+    border-radius: 5px;
+    background: linear-gradient(to right, #2b6cb0 0%, #38a169 50%, #d69e2e 80%, #e53e3e 100%);
+  }
   #controls {
     margin-top: 18px;
     display: flex;
@@ -159,6 +174,11 @@
     <img id="floorplan" src="{{ url_for('static', filename='floorplan.png') }}" alt="Floor plan">
     <div id="heatmap-layer"></div>
     <div id="marker"></div>
+  </div>
+  <div id="legend">
+    <span>weak, −90 dBm</span>
+    <div id="legend-bar"></div>
+    <span>strong, −30 dBm</span>
   </div>
 
   <div id="controls">

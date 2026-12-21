@@ -104,7 +104,10 @@ def plot_heatmap_overlay(points, output_path):
 
     ax.set_title("WiFi Signal Strength Heatmap")
     ax.axis("off")
-    fig.colorbar(heat, ax=ax, label="RSSI (dBm)")
+    # Colorbar from an opaque copy of the scale; taking it from the 50 %
+    # transparent overlay would wash its colors out.
+    scale = plt.cm.ScalarMappable(norm=heat.norm, cmap=heat.cmap)
+    fig.colorbar(scale, ax=ax, label="RSSI (dBm)")
     fig.tight_layout()
     fig.savefig(output_path, dpi=150)
     plt.close(fig)
