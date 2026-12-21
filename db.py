@@ -1,12 +1,10 @@
 """SQLite storage for measurements, shared by app.py and analysis.py."""
 
-import json
 import sqlite3
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_FILE = BASE_DIR / "data" / "wifi.db"
-LEGACY_JSON = BASE_DIR / "data" / "points.json"  # old storage format
 
 # x/y are 0-1 fractions of the floor plan image. The CHECK constraints keep
 # bad values out even if something bypasses the API validation.
@@ -36,25 +34,19 @@ def connect():
 
 
 def init_db():
-    """Create the table on first run and import the old points.json once."""
+    """Create the table on first run."""
     conn = connect()
     try:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version >= SCHEMA_VERSION:
             return
 
-        # One transaction for schema + import + version bump, so a crash
-        # halfway can't import the old points twice on the next start
+        # Schema and version bump in one transaction, so a crash halfway
+        # leaves the database as it was
         with conn:
             conn.execute("BEGIN")
             for statement in SCHEMA:
                 conn.execute(statement)
-            if LEGACY_JSON.exists():
-                points = json.loads(LEGACY_JSON.read_text() or "[]")
-                conn.executemany(
-                    "INSERT INTO measurements (x, y, rssi) VALUES (:x, :y, :rssi)",
-                    points,
-                )
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     finally:
         conn.close()

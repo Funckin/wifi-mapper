@@ -8,7 +8,7 @@ The color scale is fixed at -90 dBm (bad) to -30 dBm (about as good as it gets).
 
 The two heatmaps use different colors, so don't mix them up. The live one on the page is heatmap.js's blue (weak) to red (strong), with a key under the floor plan. Its opacity also follows the signal, so the weakest readings show up faintly or not at all. The analysis picture uses red (weak) to green (strong) and is the one to trust for finding dead spots.
 
-The floor plan is my apartment (`static/floorplan.png`). Swap in your own image to use it somewhere else; positions are stored as fractions of the image, so any size works. `data/points.json` holds a few readings from before the project used SQLite. They are imported into the database once, on the first start, so delete that file first if you want to start empty.
+The floor plan is my apartment (`static/floorplan.png`). Swap in your own image to use it somewhere else; positions are stored as fractions of the image, so any size works.
 
 To set it up on the Pi:
 
